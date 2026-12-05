@@ -20,6 +20,9 @@
 .account-status.error{color:#ff9b91}.account-status.success{color:#a8d4a7}
 .account-code{font-size:26px;letter-spacing:.08em;color:#e6c982;font-weight:800;overflow-wrap:anywhere}
 .account-small{font-size:12px;color:#8f9b93}
+.referral-list{display:grid;gap:8px;margin-top:10px}
+.referral-row{border-top:1px solid #26352e;padding-top:8px;font-size:13px}
+.referral-row strong{display:block;color:#e8d7ad}
 .account-card[hidden]{display:none!important}
 @media(max-width:760px){.account-grid{grid-template-columns:1fr}.account-card{padding:19px}}
 </style>
@@ -62,8 +65,14 @@
     <p id="memberName"></p>
     <div class="account-small">Sinu isiklik püsiv soovituskood</div>
     <div class="account-code" id="memberCode">Laen…</div>
-    <div class="account-actions"><button class="btn ghost" id="copyMemberCode" type="button">Kopeeri kood</button><button class="btn ghost" id="logoutButton" type="button">Logi välja</button></div>
+    <div class="account-actions"><button class="btn ghost" id="copyMemberCode" type="button">Kopeeri kood</button><button class="btn ghost" id="copyMemberLink" type="button">Kopeeri soovituslink</button><button class="btn ghost" id="logoutButton" type="button">Logi välja</button></div>
     <div class="account-status" id="memberStatus" role="status" aria-live="polite"></div>
+   </div>
+   <div class="account-card" id="referralCard" hidden>
+    <h3>Sinu kutsutud kliendid</h3>
+    <div class="account-small" id="referralCount">Laen andmeid…</div>
+    <div class="referral-list" id="referralList"></div>
+    <div class="account-status" id="referralStatus" role="status" aria-live="polite"></div>
    </div>
    <div class="account-card" id="rideCard" hidden>
     <h3>Saada sõidupäring</h3>
@@ -128,16 +137,47 @@ musicButton.addEventListener('click',()=>{
  function showAuthMode(mode) { $('registerForm').hidden=mode!=='register'; $('loginForm').hidden=mode!=='login'; $('showRegister').classList.toggle('primary',mode==='register'); $('showRegister').classList.toggle('ghost',mode!=='register'); $('showLogin').classList.toggle('primary',mode==='login'); $('showLogin').classList.toggle('ghost',mode!=='login'); }
  $('showRegister').addEventListener('click',()=>showAuthMode('register'));
  $('showLogin').addEventListener('click',()=>showAuthMode('login'));
+ const referralParam=new URLSearchParams(window.location.search).get('ref') || new URLSearchParams(window.location.search).get('code');
+ if(referralParam) {
+   $('regCode').value=referralParam.trim().toUpperCase();
+   showAuthMode('register');
+   setTimeout(()=>document.getElementById('konto')?.scrollIntoView({behavior:'smooth'}),100);
+ }
+ async function loadReferrals(ownerId) {
+   $('referralCount').textContent='Laen andmeid…';
+   $('referralList').replaceChildren();
+   try {
+     const clients=await api('/rest/v1/profiles?select=id,full_name,email,phone,created_at&referred_by_user_id=eq.'+encodeURIComponent(ownerId)+'&order=created_at.desc',{method:'GET'},session.access_token);
+     $('referralCount').textContent=clients.length+' kliendi'+(clients.length===1?'':'t')+' liitus sinu lingi kaudu';
+     if(!clients.length) {
+       const empty=document.createElement('div');empty.className='account-small';empty.textContent='Uued kliendid ilmuvad siia pärast sinu isikliku lingi kaudu registreerumist.';
+       $('referralList').appendChild(empty);
+     }
+     clients.forEach(client=>{
+       const row=document.createElement('div');row.className='referral-row';
+       const name=document.createElement('strong');name.textContent=client.full_name||'Nimetu klient';
+       const details=document.createElement('span');details.textContent=[client.email,client.phone,new Date(client.created_at).toLocaleString('et-EE')].filter(Boolean).join(' · ');
+       row.append(name,details);$('referralList').appendChild(row);
+     });
+     status('referralStatus','');
+   } catch(err) {
+     $('referralCount').textContent='Andmeid ei saa hetkel kuvada';
+     status('referralStatus','Andmebaasi ligipääsupoliitika ei luba soovitatud klientide nimekirja.','error');
+   }
+ }
  async function loadAccount() {
-   if(!session?.access_token) { $('authCard').hidden=false; $('memberCard').hidden=true; $('rideCard').hidden=true; return; }
+   if(!session?.access_token) { $('authCard').hidden=false; $('memberCard').hidden=true; $('referralCard').hidden=true; $('rideCard').hidden=true; return; }
    try {
      const user=await api('/auth/v1/user',{method:'GET'},session.access_token);
      $('authCard').hidden=true; $('memberCard').hidden=false; $('rideCard').hidden=false;
      $('memberName').textContent='Sisse logitud: '+(user.user_metadata?.full_name || user.email || 'klient');
      const rows=await api('/rest/v1/referral_codes?select=code&owner_user_id=eq.'+encodeURIComponent(user.id)+'&limit=1',{method:'GET'},session.access_token);
      $('memberCode').textContent=rows?.[0]?.code || 'Kood pole veel saadaval';
+     $('copyMemberLink').dataset.link=rows?.[0]?.code ? new URL('/?ref='+encodeURIComponent(rows[0].code)+'#konto',window.location.origin).href : '';
+     $('referralCard').hidden=false;
+     await loadReferrals(user.id);
      window.riskikullerUserId=user.id;
-   } catch(err) { saveSession(null); $('authCard').hidden=false; $('memberCard').hidden=true; $('rideCard').hidden=true; status('loginStatus','Sessioon aegus. Palun logi uuesti sisse.','error'); }
+   } catch(err) { saveSession(null); $('authCard').hidden=false; $('memberCard').hidden=true; $('referralCard').hidden=true; $('rideCard').hidden=true; status('loginStatus','Sessioon aegus. Palun logi uuesti sisse.','error'); }
  }
  $('registerForm').addEventListener('submit',async e=>{
    e.preventDefault(); status('registerStatus','Loon kontot…');
@@ -154,6 +194,7 @@ musicButton.addEventListener('click',()=>{
    } catch(err) { status('loginStatus',err.message,'error'); }
  });
  $('copyMemberCode').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('memberCode').textContent);status('memberStatus','Soovituskood kopeeritud.','success')}catch{status('memberStatus','Kopeerimine ei õnnestunud.','error')}});
+ $('copyMemberLink').addEventListener('click',async()=>{try{if(!$('copyMemberLink').dataset.link)throw new Error('Soovituslink pole veel saadaval');await navigator.clipboard.writeText($('copyMemberLink').dataset.link);status('memberStatus','Isiklik soovituslink kopeeritud.','success')}catch(err){status('memberStatus',err.message||'Kopeerimine ei õnnestunud.','error')}});
  $('logoutButton').addEventListener('click',async()=>{try{if(session?.access_token) await api('/auth/v1/logout',{method:'POST'},session.access_token)}catch{} saveSession(null); await loadAccount(); showAuthMode('login');});
  $('rideForm').addEventListener('submit',async e=>{
    e.preventDefault(); if(!session?.access_token){status('rideStatus','Sõidupäringu saatmiseks logi sisse.','error');return;}

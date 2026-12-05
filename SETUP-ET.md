@@ -27,5 +27,17 @@ Security notes
 - Frontend only contains a publishable key.
 - Supabase Auth email confirmation settings determine whether new users must verify their email before signing in.
 
+## Referral customer visibility
+
+To show clients who joined through a customer's personal referral link in the customer dashboard, add this Supabase RLS policy:
+
+```sql
+create policy "Referrers can read referred profiles"
+on public.profiles
+for select
+to authenticated
+using (referred_by_user_id = auth.uid());
+```
+
 Current limitation
 The files are prepared and database migrations are applied. They have not yet been published to Netlify from this session because the available Netlify connection exposes project management and deploy inspection, but no file-upload/deploy action. Upload this folder to the existing Netlify site to publish.
